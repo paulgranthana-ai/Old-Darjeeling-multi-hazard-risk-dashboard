@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+*.pyc
+.env
+!data/rasters/.gitkeep
+!data/vectors/.gitkeep
+!data/tables/.gitkeep
