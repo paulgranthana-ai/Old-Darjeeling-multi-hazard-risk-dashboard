@@ -1,4 +1,4 @@
-﻿"""
+"""
 Darjeeling + Kalimpong Multi-Hazard Risk Dashboard (PostGIS-connected version)
 """
 import os
@@ -29,6 +29,8 @@ LAYER_FILES = {
 
 CLASS_LABELS = {1: "Very Low", 2: "Low", 3: "Moderate", 4: "High", 5: "Very High"}
 CLASS_COLORS = ["#1a9850", "#91cf60", "#fee08b", "#fc8d59", "#d73027"]
+
+NAME_COLUMN_CANDIDATES = ["Name", "name", "subdistric", "block", "district_h", "sub_distri"]
 
 
 @st.cache_data
@@ -77,6 +79,42 @@ def query_point_value(lat, lon, raster_info):
     return None
 
 
+def add_legend(m, filename, selected_layer, arr):
+    is_classified = "class" in filename
+
+    if is_classified:
+        rows = "".join(
+            f'<div style="display:flex;align-items:center;margin:3px 0;">'
+            f'<span style="width:14px;height:14px;background:{color};display:inline-block;'
+            f'margin-right:8px;border:1px solid #555;flex-shrink:0;"></span>'
+            f'<span>{label}</span></div>'
+            for label, color in zip(CLASS_LABELS.values(), CLASS_COLORS)
+        )
+        body = rows
+    else:
+        vmin, vmax = float(np.nanmin(arr)), float(np.nanmax(arr))
+        sample_colors = [mcolors.rgb2hex(plt.cm.YlOrRd(i / 4)) for i in range(5)]
+        gradient_css = f"linear-gradient(to right, {', '.join(sample_colors)})"
+        body = f'''
+            <div style="background:{gradient_css};height:14px;border:1px solid #555;
+                        border-radius:2px;margin-bottom:4px;"></div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#333;">
+                <span>{vmin:.2f} (low)</span><span>{vmax:.2f} (high)</span>
+            </div>
+        '''
+
+    legend_html = f'''
+    <div style="position: fixed; bottom: 30px; left: 30px; z-index: 9999;
+                background: white; padding: 10px 14px; border-radius: 8px;
+                box-shadow: 0 2px 6px rgba(0,0,0,0.3); font-family: sans-serif;
+                font-size: 12px; color: #222; max-width: 200px;">
+        <div style="font-weight: 700; margin-bottom: 6px;">{selected_layer}</div>
+        {body}
+    </div>
+    '''
+    m.get_root().html.add_child(folium.Element(legend_html))
+
+
 st.sidebar.title("Darjeeling + Kalimpong")
 st.sidebar.caption("Multi-Hazard Risk Dashboard")
 st.sidebar.caption("Vector layers live in PostGIS")
@@ -115,6 +153,25 @@ else:
             st.sidebar.caption(f"admin_units: {len(admin_gdf)} features")
             folium.GeoJson(admin_gdf[["geometry"]], name="CD Blocks", style_function=lambda x: {"fillOpacity": 0, "color": "black", "weight": 1.5}).add_to(m)
 
+            name_col = next((c for c in NAME_COLUMN_CANDIDATES if c in admin_gdf.columns), None)
+            if name_col:
+                centroids = admin_gdf.geometry.centroid
+                for label_text, centroid in zip(admin_gdf[name_col], centroids):
+                    if label_text is None:
+                        continue
+                    label_html = (
+                        f'<div style="font-size:11px; font-weight:700; color:#111; '
+                        f'text-shadow: 1px 1px 2px white, -1px -1px 2px white, '
+                        f'1px -1px 2px white, -1px 1px 2px white; white-space:nowrap;">'
+                        f'{label_text}</div>'
+                    )
+                    folium.Marker(
+                        location=[float(centroid.y), float(centroid.x)],
+                        icon=folium.DivIcon(html=label_html),
+                    ).add_to(m)
+            else:
+                st.sidebar.caption("(No CD block name column found for labels)")
+
     if show_roads:
         roads_gdf = load_vector_cached("roads")
         if isinstance(roads_gdf, str):
@@ -129,9 +186,6 @@ else:
             st.sidebar.warning(f"schools: {schools_gdf}")
         else:
             st.sidebar.caption(f"schools: {len(schools_gdf)} features")
-            if len(schools_gdf) > 0:
-                sample = schools_gdf.geometry.iloc[0]
-                st.sidebar.caption(f"schools sample coord: lat={sample.y:.4f}, lon={sample.x:.4f}")
             schools_fg = folium.FeatureGroup(name="Schools", show=True)
             for geom in schools_gdf.geometry:
                 folium.CircleMarker(location=[float(geom.y), float(geom.x)], radius=8, color="white", weight=2, fill=True, fill_color="blue", fill_opacity=1.0, opacity=1.0).add_to(schools_fg)
@@ -149,6 +203,7 @@ else:
             hospitals_fg.add_to(m)
 
     folium.LayerControl().add_to(m)
+    add_legend(m, filename, selected_layer, raster_info["array"])
 
     st.caption("Click anywhere on the map to see the value at that point.")
     map_data = st_folium(m, width=1100, height=600)
@@ -181,4 +236,3 @@ if os.path.exists(pop_risk_path):
         st.metric("Population in High/Very High risk areas", f"{high_risk:,.0f}", f"{100*high_risk/total:.1f}% of total")
 else:
     st.info("Copy population_by_risk_class.csv from Notebook 8 into data/tables/ to show this panel.")
-
