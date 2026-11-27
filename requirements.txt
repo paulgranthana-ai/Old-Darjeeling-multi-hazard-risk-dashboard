@@ -1,6 +1,7 @@
 streamlit>=1.38
 geopandas>=0.14
 psycopg2-binary>=2.9
+psycopg[binary]>=3.1
 SQLAlchemy>=2.0
 GeoAlchemy2>=0.15
 folium>=0.17
